@@ -6,7 +6,6 @@
   <meta name="theme-color" content="#000000">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>HITSCAN</title>
-  <meta name="claude:search" content="Scanner für ein selbstgemachtes Hitster-Kartenspiel. Man scannt den QR-Code einer Karte mit der Handykamera und der Song startet über Spotify, ohne dass Titel, Interpret oder Cover angezeigt werden. Schwarz-pinkes Design, ähnlich dem Hitster-Scanner.">
   <style>
 :root {
   --black: #000;
@@ -525,10 +524,11 @@ html, body {
     if (!stream) {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
       });
       video.srcObject = stream;
       const track = stream.getVideoTracks()[0];
+      try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) { /* nicht unterstützt */ }
       const caps = track.getCapabilities ? track.getCapabilities() : {};
       $('#btn-torch').classList.toggle('hidden', !caps.torch);
     }
@@ -566,27 +566,45 @@ html, body {
     idleTimer = setTimeout(stopCamera, 30000); // Kamera kurz bereit halten, damit schnelles Weiterscannen nicht neu nachfragt
   }
 
+  let frameNo = 0;
+
+  function tryDecode(sx, sy, sw, sh, maxW) {
+    const scale = Math.min(1, maxW / sw);
+    const w = Math.round(sw * scale);
+    const h = Math.round(sh * scale);
+    canvas.width = w;
+    canvas.height = h;
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
+    const img = ctx.getImageData(0, 0, w, h);
+    return window.jsQR && jsQR(img.data, w, h, { inversionAttempts: frameNo % 3 === 0 ? 'attemptBoth' : 'dontInvert' });
+  }
+
   function loop() {
     if (!scanning) return;
     if (video.readyState >= 2 && video.videoWidth) {
-      const scale = Math.min(1, 640 / video.videoWidth);
-      const w = Math.round(video.videoWidth * scale);
-      const h = Math.round(video.videoHeight * scale);
-      canvas.width = w;
-      canvas.height = h;
-      ctx.drawImage(video, 0, 0, w, h);
-      const img = ctx.getImageData(0, 0, w, h);
-      const code = window.jsQR && jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
+      frameNo++;
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      let code = null;
+      if (frameNo % 2 === 0) {
+        // ganzes Bild in hoher Auflösung
+        code = tryDecode(0, 0, vw, vh, 1280);
+      } else {
+        // Bildmitte (dort halten die Spieler die Karte) in voller Kameraauflösung
+        const side = Math.round(Math.min(vw, vh) * 0.8);
+        code = tryDecode(Math.round((vw - side) / 2), Math.round((vh - side) / 2), side, side, 1000);
+      }
+      if (frameNo === 3) $('#scan-text').textContent = 'Suche QR-Code …';
       if (code && code.data) {
         const id = parseSpotifyTrack(code.data);
         if (id) return onFound(id);
         if (Date.now() - lastWarn > 2000) {
           lastWarn = Date.now();
-          $('#scan-text').textContent = 'Das ist kein Spotify-Song-Code';
+          $('#scan-text').textContent = 'QR-Code gefunden, aber kein Spotify-Song-Link';
         }
       }
     }
-    setTimeout(() => requestAnimationFrame(loop), 80);
+    setTimeout(() => requestAnimationFrame(loop), 60);
   }
 
   /* ---------- Ablauf nach dem Scan ---------- */
